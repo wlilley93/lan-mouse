@@ -706,17 +706,26 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
             capabilities: WEnum::Value(capabilities),
         } = event
         {
-            if capabilities.contains(wl_seat::Capability::Pointer) {
-                if let Some(p) = state.pointer.take() {
-                    p.release();
+            let has_pointer = capabilities.contains(wl_seat::Capability::Pointer);
+            match (has_pointer, state.pointer.is_some()) {
+                (true, false) => state.pointer = Some(seat.get_pointer(qh, ())),
+                (false, true) => {
+                    if let Some(pointer) = state.pointer.take() {
+                        pointer.release();
+                    }
                 }
-                state.pointer.replace(seat.get_pointer(qh, ()));
+                _ => {}
             }
-            if capabilities.contains(wl_seat::Capability::Keyboard) {
-                if let Some(k) = state.keyboard.take() {
-                    k.release();
+
+            let has_keyboard = capabilities.contains(wl_seat::Capability::Keyboard);
+            match (has_keyboard, state.keyboard.is_some()) {
+                (true, false) => state.keyboard = Some(seat.get_keyboard(qh, ())),
+                (false, true) => {
+                    if let Some(keyboard) = state.keyboard.take() {
+                        keyboard.release();
+                    }
                 }
-                seat.get_keyboard(qh, ());
+                _ => {}
             }
         }
     }

@@ -20,6 +20,7 @@ use std::{
     io,
     net::{IpAddr, SocketAddr},
     sync::{Arc, RwLock},
+    time::{Duration, Instant},
 };
 use thiserror::Error;
 use tokio::{process::Command, signal, sync::Notify};
@@ -77,6 +78,7 @@ struct Incoming {
     fingerprint: String,
     addr: SocketAddr,
     pos: Position,
+    last_enter: Instant,
 }
 
 impl Service {
@@ -328,7 +330,20 @@ impl Service {
                 // we entered the capture zone for an incoming connection
                 // => notify it that its capture should be released
                 if let Some(incoming) = self.incoming_conn_info.get(&handle) {
-                    self.emulation.send_leave_event(incoming.addr);
+                    // A remote Enter positions the emulated pointer directly on
+                    // this edge barrier. Hyprland can immediately report that as
+                    // a local CaptureBegin, creating an enter/leave feedback loop
+                    // before the user has moved into this screen. Require a short
+                    // dwell; a genuine return crosses the barrier later.
+                    const RETURN_DWELL: Duration = Duration::from_millis(250);
+                    if incoming.last_enter.elapsed() < RETURN_DWELL {
+                        log::info!(
+                            "suppressing immediate return capture for {}",
+                            incoming.addr
+                        );
+                    } else {
+                        self.emulation.send_leave_event(incoming.addr);
+                    }
                 }
             }
             ICaptureEvent::CaptureDisabled => {
@@ -396,6 +411,7 @@ impl Service {
                 fingerprint,
                 addr,
                 pos,
+                last_enter: Instant::now(),
             },
         );
     }
@@ -408,6 +424,7 @@ impl Service {
             .map(|(_, i)| i)
             .expect("no such client");
         let mut changed = false;
+        incoming.last_enter = Instant::now();
         if incoming.fingerprint != fingerprint {
             incoming.fingerprint = fingerprint.clone();
             changed = true;

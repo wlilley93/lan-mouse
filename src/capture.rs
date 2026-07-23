@@ -183,20 +183,18 @@ impl CaptureTask {
             .any(|&(_, p, t)| p == pos && t == CaptureType::Default)
     }
 
-    fn get_pos(&self, handle: CaptureHandle) -> Position {
+    fn get_pos(&self, handle: CaptureHandle) -> Option<Position> {
         self.captures
             .iter()
             .find(|(h, ..)| *h == handle)
-            .expect("no such capture")
-            .1
+            .map(|(_, pos, _)| *pos)
     }
 
-    fn get_type(&self, handle: CaptureHandle) -> CaptureType {
+    fn get_type(&self, handle: CaptureHandle) -> Option<CaptureType> {
         self.captures
             .iter()
             .find(|(h, ..)| *h == handle)
-            .expect("no such capture")
-            .2
+            .map(|(_, _, capture_type)| *capture_type)
     }
 
     async fn run(mut self) {
@@ -327,6 +325,14 @@ impl CaptureTask {
             return self.release_capture(capture).await;
         }
 
+        // A capture can disappear while macOS is re-enabling a timed-out
+        // CGEventTap. Events already queued for that stale handle are benign;
+        // ignoring them is safer than taking down the entire input bridge.
+        let (Some(capture_type), Some(capture_pos)) = (self.get_type(handle), self.get_pos(handle)) else {
+            log::warn!("ignoring event for stale capture handle {handle}");
+            return Ok(());
+        };
+
         if event == CaptureEvent::Begin {
             self.event_tx
                 .send(ICaptureEvent::CaptureBegin(handle))
@@ -334,10 +340,10 @@ impl CaptureTask {
         }
 
         // enter only capture (for incoming connections)
-        if self.get_type(handle) == CaptureType::EnterOnly {
+        if capture_type == CaptureType::EnterOnly {
             // if there is no active outgoing connection at the current capture,
             // we release the capture
-            if !self.is_default_capture_at(self.get_pos(handle)) {
+            if !self.is_default_capture_at(capture_pos) {
                 log::info!("releasing capture: no active client at this position");
                 capture.release().await?;
             }
@@ -354,7 +360,7 @@ impl CaptureTask {
                 .expect("channel closed");
         }
 
-        let opposite_pos = to_proto_pos(self.get_pos(handle).opposite());
+        let opposite_pos = to_proto_pos(capture_pos.opposite());
 
         let event = match event {
             CaptureEvent::Begin => ProtoEvent::Enter(opposite_pos),
